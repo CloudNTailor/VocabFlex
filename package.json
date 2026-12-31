@@ -3,12 +3,16 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@expo-google-fonts/baloo-2": "^0.4.2",
+    "@expo-google-fonts/nunito": "^0.4.2",
     "@expo/metro-runtime": "~57.0.16",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~57.0.26",
     "expo-asset": "~57.0.18",
     "expo-audio": "~57.0.5",
     "expo-file-system": "~57.0.7",
+    "expo-font": "~57.0.4",
+    "expo-haptics": "~57.0.3",
     "expo-keep-awake": "~57.0.2",
     "expo-splash-screen": "~57.0.9",
     "expo-sqlite": "~57.0.3",
@@ -17,10 +21,13 @@
     "react-dom": "19.2.3",
     "react-native": "0.86.3",
     "react-native-safe-area-context": "~5.7.0",
+    "react-native-svg": "15.15.4",
     "react-native-web": "^0.21.2"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "@types/react": "~19.2.2",
+    "pngjs": "^3.4.0",
     "typescript": "~6.0.3",
     "vite": "^8.3.2",
     "vitest": "^5.0.3"
@@ -31,7 +38,11 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "map-art": "node scripts/make-map-art.cjs",
+    "icons": "node scripts/make-icons.cjs",
+    "words": "node scripts/build-words.cjs",
+    "words:fetch": "node scripts/fetch-words.cjs"
   },
   "private": true
 }

@@ -1,3 +1,4 @@
+import { Rng, shuffle } from './rng';
 import { Cell, Placement, Puzzle } from './types';
 
 type Direction = { dr: number; dc: number };
@@ -13,20 +14,9 @@ const DIRECTIONS: Direction[] = [
   { dr: 1, dc: -1 },
 ];
 
-export type Rng = () => number;
-
 /** Splits into letters; keeps non-BMP characters whole. */
 export function toLetters(word: string): string[] {
   return Array.from(word);
-}
-
-function shuffle<T>(items: T[], rng: Rng): T[] {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
 }
 
 const reverse = (word: string) => toLetters(word).reverse().join('');
@@ -61,41 +51,58 @@ function fitScore(
     if (existing !== letters[i]) return -1;
     score++;
   }
-  return score;
+  // A word lying entirely on existing letters would share its cells with another.
+  return score === letters.length ? -1 : score;
+}
+
+/** How many distinct straight runs of cells spell the word, in either direction. */
+export function countOccurrences(grid: string[][], word: string): number {
+  const letters = toLetters(word);
+  const size = grid.length;
+  const runs = new Set<string>();
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      for (const { dr, dc } of DIRECTIONS) {
+        const endRow = row + dr * (letters.length - 1);
+        const endCol = col + dc * (letters.length - 1);
+        if (endRow < 0 || endRow >= size || endCol < 0 || endCol >= size) continue;
+        if (letters.every((letter, i) => grid[row + dr * i][col + dc * i] === letter)) {
+          const ends = [row * size + col, endRow * size + endCol].sort((a, b) => a - b);
+          runs.add(ends.join('-'));
+        }
+      }
+    }
+  }
+  return runs.size;
 }
 
 export interface GenerateOptions {
-  /** Candidate words, already upper-cased. */
-  words: string[];
+  /**
+   * One entry per word wanted: upper-cased candidates in order of preference.
+   * The first candidate that fits is placed.
+   */
+  slots: string[][];
   size: number;
-  /** When false, a word hidden inside another placed word is skipped. */
-  allowSubstring: boolean;
-  rng?: Rng;
+  rng: Rng;
 }
 
 /**
- * Packs as many of the candidate words into the grid as will fit, like the
- * original app: each word goes where it overlaps the most existing letters.
- * Whatever is left is filled with letters drawn from the placed words.
+ * Places one word per slot, like the original app: each word goes where it
+ * overlaps the most existing letters. Words hidden in one another are skipped,
+ * and the remaining cells are filled with letters drawn from the placed words.
  */
-export function generatePuzzle({ words, size, allowSubstring, rng = Math.random }: GenerateOptions): Puzzle {
+export function generatePuzzle({ slots, size, rng }: GenerateOptions): Puzzle {
   const grid: (string | null)[][] = Array.from({ length: size }, () => Array<string | null>(size).fill(null));
   const placements: Placement[] = [];
-  const totalCells = size * size;
-  let filled = 0;
-
-  const candidates = shuffle([...new Set(words)], rng)
-    .map((word) => ({ word, letters: toLetters(word) }))
-    .filter(({ letters }) => letters.length > 1 && letters.length <= size);
   const order = shuffle(
-    Array.from({ length: totalCells }, (_, i) => i),
+    Array.from({ length: size * size }, (_, i) => i),
     rng,
   );
 
-  for (const { word, letters } of candidates) {
-    // Once every cell is used, only perfect overlaps could still fit; not worth the scan.
-    if (filled === totalCells) break;
-    if (!allowSubstring && placements.some((p) => overlapsAsSubstring(word, p.word))) continue;
+  const place = (word: string): boolean => {
+    const letters = toLetters(word);
+    if (letters.length < 2 || letters.length > size) return false;
+    if (placements.some((p) => overlapsAsSubstring(word, p.word))) return false;
 
     const directions = shuffle(DIRECTIONS, rng);
     let best: { row: number; col: number; dir: Direction } | null = null;
@@ -111,18 +118,20 @@ export function generatePuzzle({ words, size, allowSubstring, rng = Math.random 
         }
       }
     }
-    if (!best) continue;
+    if (!best) return false;
 
     const cells: Cell[] = [];
     for (let i = 0; i < letters.length; i++) {
       const row = best.row + best.dir.dr * i;
       const col = best.col + best.dir.dc * i;
-      if (grid[row][col] === null) filled++;
       grid[row][col] = letters[i];
       cells.push({ row, col });
     }
     placements.push({ word, cells });
-  }
+    return true;
+  };
+
+  for (const candidates of slots) candidates.some(place);
 
   const pool = placements.flatMap((p) => toLetters(p.word));
   const filler = pool.length > 0 ? pool : ['A'];

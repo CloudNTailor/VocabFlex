@@ -1,110 +1,152 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  AppState,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, AppState, LayoutChangeEvent, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { MenuButton } from '../components/MenuButton';
-import { RoundButton } from '../components/RoundButton';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ads, useAdReady } from '../ads/adService';
+import { watchForReward } from '../ads/reward';
+import { Heart } from '../components/Icons';
+import { InfoTip } from '../components/InfoTip';
+import { LoseSheet } from '../components/LoseSheet';
+import { OutOfHeartsDialog } from '../components/OutOfHeartsDialog';
+import { Button, CircleButton, Overlay } from '../components/ui';
 import { useBackHandler } from '../components/useBackHandler';
 import { FoundWord, WordGrid } from '../components/WordGrid';
-import { useWordSource } from '../db/WordSourceProvider';
-import { generatePuzzle } from '../game/generator';
+import { WordList } from '../components/WordList';
+import { useWordSource } from '../db/wordDatabase';
+import { feedback } from '../game/feedback';
+import { HINTS_PER_ATTEMPT, hintOffer, pickHint } from '../game/hints';
+import { buildLevelPuzzle } from '../game/levelPuzzle';
+import { costsHeart, FIRST_LENGTHS_LEVEL, FIRST_TIMED_LEVEL, levelSpec } from '../game/levels';
+import { clockRuns, createPlayClock } from '../game/playClock';
 import { matchPlacement } from '../game/selection';
-import { playSound } from '../game/sounds';
-import { formatTime, recordGameStarted, recordGameWon, Settings } from '../game/storage';
-import { Cell, MIN_WORD_LENGTH, Puzzle } from '../game/types';
+import { formatTime, TipId } from '../game/storage';
+import { Cell, Puzzle } from '../game/types';
+import { useGameState } from '../state/GameState';
 import { colors } from '../theme/colors';
+import { fonts } from '../theme/fonts';
+
+export interface WinResult {
+  level: number;
+  seconds: number;
+  /** Seconds left on the countdown, or null on untimed levels. */
+  timeLeft: number | null;
+  newBest: boolean;
+  advanced: boolean;
+}
 
 interface Props {
-  settings: Settings;
+  level: number;
   onExit: () => void;
+  onWin: (result: WinResult) => void;
 }
 
 const KEEP_AWAKE_TAG = 'vocabflex-game';
+const REVIVE_MS = 20_000;
+const LOW_TIME_MS = 10_000;
 
-const randomColor = () => {
-  const channel = () => Math.floor(Math.random() * 256);
-  return `rgb(${channel()}, ${channel()}, ${channel()})`;
-};
-
-/** First letter upper-case, the rest lower-case, as the original word list shows. */
-const displayWord = (word: string, language: string) => {
-  const letters = Array.from(word.toLocaleLowerCase(language));
-  return letters[0].toLocaleUpperCase(language) + letters.slice(1).join('');
-};
-
-interface Win {
-  seconds: number;
-  newBest: boolean;
-}
-
-export function GameScreen({ settings, onExit }: Props) {
+export function GameScreen({ level, onExit, onWin }: Props) {
+  const spec = levelSpec(level);
+  const risky = costsHeart(level);
   const getWords = useWordSource();
+  const game = useGameState();
+  const { settings, hearts, seenTips } = game;
+  const adReady = useAdReady();
   const { width, height } = useWindowDimensions();
-  const gridWidth = Math.min(width, 520, height - 280);
+  const insets = useSafeAreaInsets();
 
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [found, setFound] = useState<FoundWord[]>([]);
   const [paused, setPaused] = useState(false);
-  const [win, setWin] = useState<Win | null>(null);
-  const [seconds, setSeconds] = useState(0);
-  const elapsedMs = useRef(0);
-  const runStart = useRef(0);
+  const [lost, setLost] = useState(false);
+  const [revived, setRevived] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [outOfHearts, setOutOfHearts] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  // Explanation shown before the clock starts, the first time a mechanic appears.
+  const [introTip, setIntroTip] = useState<TipId | null>(() => {
+    if (level === FIRST_TIMED_LEVEL && !seenTips.includes('hearts')) return 'hearts';
+    if (level === FIRST_LENGTHS_LEVEL && !seenTips.includes('lengths')) return 'lengths';
+    return seenTips.includes('hints') ? null : 'hints';
+  });
+  const [reviveTip, setReviveTip] = useState(false);
+  const [hinted, setHinted] = useState<number[]>([]);
+  const [leaving, setLeaving] = useState(false);
+  /** The rewarded hint: asking whether to watch, then playing the ad. */
+  const [hintAd, setHintAd] = useState<'ask' | 'watching' | null>(null);
+  /** The try that has started, and whether it has a heart at risk. */
+  const charged = useRef({ attempt: -1, held: false });
 
-  const running = puzzle !== null && !paused && win === null;
+  const [clock] = useState(createPlayClock);
+  /** An ad we asked for is on screen; it may send the app to the background. */
+  const adOpen = useRef(false);
+  const finished = useRef(false);
 
-  const startGame = useCallback(async () => {
-    setPuzzle(null);
+  const limit = spec.timeLimit === null ? null : spec.timeLimit * 1000 + (revived ? REVIVE_MS : 0);
+  const running = clockRuns({
+    boardReady: puzzle !== null,
+    paused,
+    lost,
+    tip: introTip !== null,
+    hintAd: hintAd !== null,
+    finished: finished.current,
+  });
+  const played = () => clock.elapsed(performance.now());
+
+  const load = useCallback(async () => {
     setError(null);
-    setFound([]);
-    setPaused(false);
-    setWin(null);
-    setSeconds(0);
-    elapsedMs.current = 0;
     try {
-      const words = await getWords(settings.language, settings.wordCount, MIN_WORD_LENGTH, settings.gridSize);
       // Let the spinner paint before the (synchronous) packing work starts.
       await new Promise((resolve) => setTimeout(resolve, 0));
-      const next = generatePuzzle({ words, size: settings.gridSize, allowSubstring: settings.allowSubstring });
-      if (next.placements.length === 0) throw new Error('No words available');
-      setPuzzle(next);
-      recordGameStarted(settings.gridSize);
+      setPuzzle(await buildLevelPuzzle(getWords, settings.language, level));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [getWords, settings.language, settings.wordCount, settings.gridSize, settings.allowSubstring]);
+  }, [getWords, settings.language, level]);
 
   useEffect(() => {
-    startGame();
-  }, [startGame]);
+    load();
+  }, [load]);
 
-  // Chronometer: only counts while the game is running.
+  // As soon as the board can be seen, the try has started and its heart is at risk.
+  useEffect(() => {
+    if (!puzzle || charged.current.attempt === attempt) return;
+    charged.current = { attempt, held: risky && game.startAttempt() };
+    // `game` changes on every heart tick; the ref keeps this to once per try.
+  }, [puzzle, attempt, game, risky]);
+
+  const timeUp = () => {
+    if (finished.current) return;
+    finished.current = true;
+    clock.set(limit!);
+    setElapsed(limit!);
+    setLost(true);
+    game.failAttempt();
+    feedback('lose', settings);
+    if (!seenTips.includes('revive') && adReady && !revived) setReviveTip(true);
+  };
+  const timeUpRef = useRef(timeUp);
+  timeUpRef.current = timeUp;
+
   useEffect(() => {
     if (!running) return;
-    runStart.current = Date.now() - elapsedMs.current;
+    clock.start(performance.now());
     const id = setInterval(() => {
-      elapsedMs.current = Date.now() - runStart.current;
-      setSeconds(Math.floor(elapsedMs.current / 1000));
-    }, 250);
+      const ms = played();
+      if (limit !== null && ms >= limit) timeUpRef.current();
+      else setElapsed(ms);
+    }, 200);
     return () => {
       clearInterval(id);
-      elapsedMs.current = Date.now() - runStart.current;
+      clock.stop(performance.now());
     };
-  }, [running]);
+    // `played` reads the clock and `timeUpRef` only.
+  }, [running, limit, attempt]);
 
-  // Pause when the app leaves the foreground.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') setPaused(true);
+      if (state !== 'active' && !adOpen.current) setPaused(true);
     });
     return () => subscription.remove();
   }, []);
@@ -117,165 +159,318 @@ export function GameScreen({ settings, onExit }: Props) {
     };
   }, [settings.keepAwake]);
 
-  // Back pauses a running game; back on the pause menu resumes it.
+  const askToLeave = () => {
+    // Paused underneath, so the question can't be used to keep searching.
+    setPaused(true);
+    setLeaving(true);
+  };
+
   useBackHandler(() => {
-    if (win !== null || !puzzle) {
-      onExit();
-    } else {
-      setPaused((p) => !p);
-    }
+    if (introTip) closeIntroTip(false);
+    else if (watching || hintAd) return true;
+    else if (lost || !puzzle) onExit();
+    else askToLeave();
     return true;
   });
 
+  /** The hints tip is shown once; the others until "don't show again". */
+  function closeIntroTip(dontShow: boolean) {
+    if (introTip && (dontShow || introTip === 'hints')) game.dismissTip(introTip);
+    setIntroTip(null);
+  }
+
   const handleSelection = (cells: Cell[]) => {
-    if (!puzzle || paused || win) return;
+    if (!puzzle || !running) return;
+    const ms = played();
+    // The word may be released in the gap before the timer notices time is up.
+    if (limit !== null && ms >= limit) return timeUp();
+
     const index = matchPlacement(cells, puzzle.placements, found.map((f) => f.index));
     if (index < 0) return;
-
-    const next = [...found, { index, color: settings.constantPencilColor ? settings.pencilColor : randomColor() }];
+    const next = [...found, { index }];
     setFound(next);
+    if (next.length < puzzle.placements.length) return feedback('word', settings);
 
-    if (next.length < puzzle.placements.length) {
-      if (settings.sound) playSound('wordFound');
-      return;
-    }
-    const finalSeconds = Math.floor((Date.now() - runStart.current) / 1000);
-    setSeconds(finalSeconds);
-    if (settings.sound) playSound('boardFinished');
-    recordGameWon(settings.gridSize, finalSeconds).then((newBest) => setWin({ seconds: finalSeconds, newBest }));
-    setWin({ seconds: finalSeconds, newBest: false });
+    finished.current = true;
+    const seconds = Math.floor(ms / 1000);
+    feedback('win', settings);
+    const { newBest, advanced } = game.completeLevel(level, seconds);
+    game.winAttempt();
+    onWin({ level, seconds, timeLeft: limit === null ? null : Math.ceil((limit - ms) / 1000), newBest, advanced });
   };
 
-  const sortedWords = useMemo(() => {
-    if (!puzzle) return [];
-    return puzzle.placements
-      .map((p, index) => ({ index, label: displayWord(p.word, settings.language) }))
-      .sort((a, b) => a.label.localeCompare(b.label, settings.language));
-  }, [puzzle, settings.language]);
+  const playAd = async () => {
+    adOpen.current = true;
+    const rewarded = await watchForReward(() => ads.showRewarded());
+    adOpen.current = false;
+    // The ad can report back just before the app is in front again, so look a
+    // moment later for a player who has really left.
+    setTimeout(() => {
+      if (AppState.currentState !== 'active') setPaused(true);
+    }, 500);
+    return rewarded;
+  };
 
+  const revive = async () => {
+    setWatching(true);
+    const rewarded = await playAd();
+    setWatching(false);
+    if (!rewarded) return;
+    if (charged.current.held) game.reviveAttempt();
+    // A pause picked up behind the lose sheet must not carry into the try.
+    setPaused(false);
+    finished.current = false;
+    setRevived(true);
+    setLost(false);
+  };
+
+  const retry = () => {
+    if (hearts.hearts === 0) return setOutOfHearts(true);
+    finished.current = false;
+    clock.set(0);
+    setPaused(false);
+    setElapsed(0);
+    setFound([]);
+    setHinted([]);
+    setRevived(false);
+    setLost(false);
+    setAttempt((n) => n + 1);
+  };
+
+  const quit = () => {
+    game.failAttempt();
+    onExit();
+  };
+
+  function keepPlaying() {
+    setLeaving(false);
+    setPaused(false);
+  }
+
+  // The board takes what the header and word list leave; after a loss it is measured.
+  const column = Math.min(width, 560);
+  const [lostArea, setLostArea] = useState(0);
+  const boardSize = lost
+    ? Math.min(column - 16, 520, lostArea || column - 16)
+    : Math.min(column - 16, 520, Math.max(260, height - insets.top - insets.bottom - 250));
+  const measure = (e: LayoutChangeEvent) => setLostArea(Math.floor(Math.min(e.nativeEvent.layout.width, e.nativeEvent.layout.height)) - 8);
+
+  const remaining = limit === null ? null : Math.max(0, limit - elapsed);
+  const low = remaining !== null && remaining <= LOW_TIME_MS && puzzle !== null;
+  const words = puzzle?.placements.map((p) => p.word) ?? [];
   const foundIndexes = found.map((f) => f.index);
+  const activeHints = hinted.filter((i) => !foundIndexes.includes(i));
+  const openWords = words.filter((_, i) => !foundIndexes.includes(i) && !hinted.includes(i)).length;
+  const offer = hintOffer({ used: hinted.length, openWords, adReady });
+  const freeLeft = Math.max(0, HINTS_PER_ATTEMPT - hinted.length);
+
+  const giveHint = () => {
+    const index = pickHint(words.length, foundIndexes, hinted);
+    if (index !== null) setHinted([...hinted, index]);
+  };
+
+  const hint = () => {
+    if (!running) return;
+    if (offer === 'free') giveHint();
+    else if (offer === 'ad') setHintAd('ask');
+  };
+
+  const watchForHint = async () => {
+    setHintAd('watching');
+    if (await playAd()) giveHint();
+    setHintAd(null);
+  };
+
+  const board = puzzle && (
+    <View>
+      <WordGrid
+        key={attempt}
+        puzzle={puzzle}
+        found={found}
+        // Nothing is shown on a lost board but what the player found.
+        hints={lost ? undefined : activeHints.map((i) => puzzle.placements[i].cells[0])}
+        selectionColor={settings.pencilColor}
+        rounded={settings.roundedPencil}
+        size={boardSize}
+        disabled={!running}
+        onSelectionComplete={handleSelection}
+      />
+      {low && !lost && <View pointerEvents="none" style={styles.lowRing} />}
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.screen}>
-      <View style={styles.topBar}>
-        <Text style={styles.timer}>{formatTime(seconds)}</Text>
-        {puzzle && !win && (
-          <View style={styles.pauseButton}>
-            <RoundButton source={require('../../assets/images/ic_pause.png')} size={45} onPress={() => setPaused(true)} accessibilityLabel="Pause" />
-          </View>
+      <View style={[styles.column, lost && styles.columnLost]}>
+        {lost ? (
+          <>
+            {/* Keyed so it mounts fresh: on web a reused view never reports its layout. */}
+            <View key="lost" style={styles.lostBoard} onLayout={measure}>{board}</View>
+            <LoseSheet
+              found={found.length}
+              total={words.length}
+              heartsLeft={hearts.hearts}
+              canRevive={adReady && !revived}
+              watching={watching}
+              onRevive={revive}
+              onRetry={retry}
+              onMap={onExit}
+            />
+          </>
+        ) : (
+          <>
+            <View style={styles.hud}>
+              <View style={styles.side}>
+                <View style={styles.hearts} accessibilityLabel={`${hearts.hearts} hearts`}>
+                  <Heart size={24} />
+                  <Text style={styles.heartCount}>{hearts.hearts}</Text>
+                </View>
+              </View>
+              <View style={styles.middle}>
+                <Text style={styles.levelLabel}>LEVEL {level}</Text>
+                {remaining !== null ? (
+                  <Clock low={low} label={formatTime(Math.ceil(remaining / 1000))} />
+                ) : (
+                  spec.showElapsed && <Clock label={formatTime(Math.floor(elapsed / 1000))} />
+                )}
+              </View>
+              <View style={[styles.side, styles.actions]}>
+                <CircleButton
+                  label={offer === 'ad' ? 'Hint, watch an ad' : `Hint, ${freeLeft} left`}
+                  icon="bulb"
+                  iconSize={22}
+                  badge={offer === 'ad' ? 'ad' : freeLeft}
+                  onPress={hint}
+                  disabled={offer === 'off' || !running}
+                />
+                <CircleButton label="Pause" icon="pause" iconSize={20} onPress={() => setPaused(true)} />
+              </View>
+            </View>
+            {limit !== null && (
+              <View style={styles.track}>
+                <View style={[styles.trackFill, { width: `${(remaining! / limit) * 100}%` }, low && { backgroundColor: colors.heartEdge }]} />
+              </View>
+            )}
+            {error ? (
+              <View style={styles.center}>
+                <Text style={styles.error}>Could not load words: {error}</Text>
+                <Button label="Try again" onPress={load} />
+                <Button variant="secondary" label="Back to map" onPress={onExit} />
+              </View>
+            ) : !puzzle ? (
+              <View style={styles.center}>
+                <ActivityIndicator color={colors.accent} size="large" />
+              </View>
+            ) : (
+              <>
+                <View style={styles.boardWrap}>{board}</View>
+                <WordList mode={spec.list} words={words} found={foundIndexes} hinted={activeHints} language={settings.language} />
+              </>
+            )}
+          </>
         )}
       </View>
 
-      {error ? (
-        <View style={styles.center}>
-          <Text style={styles.errorText}>Could not load words: {error}</Text>
-          <MenuButton filled label="Try again" onPress={startGame} />
-          <MenuButton filled label="Exit Game" onPress={onExit} />
-        </View>
-      ) : !puzzle ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.timer} size="large" />
-        </View>
-      ) : (
-        <>
-          <View style={styles.boardWrap}>
-            <WordGrid
-              puzzle={puzzle}
-              found={found}
-              pencilColor={settings.pencilColor}
-              roundedPencil={settings.roundedPencil}
-              width={gridWidth}
-              disabled={paused || win !== null}
-              onSelectionComplete={handleSelection}
-            />
-          </View>
-
-          <View style={styles.labelRow}>
-            <View style={styles.rule} />
-            <Text style={styles.label}>Words</Text>
-            <View style={styles.rule} />
-          </View>
-
-          <ScrollView contentContainerStyle={styles.wordList}>
-            {sortedWords.map(({ index, label }) => {
-              const isFound = foundIndexes.includes(index);
-              return (
-                <View key={index} style={styles.wordCell}>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={[styles.word, isFound && styles.wordFound]}
-                  >
-                    {label}
-                  </Text>
-                </View>
-              );
-            })}
-          </ScrollView>
-        </>
-      )}
-
-      {paused && win === null && puzzle && (
-        <View style={styles.overlay}>
-          <Text style={styles.pauseTime}>{formatTime(seconds)}</Text>
-          <MenuButton label="Resume Game" onPress={() => setPaused(false)} />
-          <MenuButton label="New Game" onPress={startGame} />
-          <MenuButton label="Exit Game" onPress={onExit} />
-        </View>
-      )}
-
-      {win && (
-        <View style={styles.scorePage}>
-          <Image source={require('../../assets/images/checkmark.png')} style={styles.checkmark} resizeMode="contain" />
-          {win.newBest && <Text style={styles.scoreText}>New Best Time</Text>}
-          <Text style={styles.scoreText}>Your duration:</Text>
-          <Text style={styles.scoreText}>{formatTime(win.seconds)}</Text>
-          <View style={styles.scoreButtons}>
-            <MenuButton filled label="New Game" onPress={startGame} />
-            <MenuButton filled label="Exit Game" onPress={onExit} />
+      {/* Covers the grid completely, so pausing can't be used to keep searching. */}
+      {paused && !lost && (
+        <View style={styles.pause}>
+          <Text style={styles.pauseTitle}>Paused</Text>
+          <View style={styles.pauseButtons}>
+            <Button label="Resume" icon="play" onPress={() => setPaused(false)} />
+            {/* Before the board is up no heart is at risk, so there is nothing to lose. */}
+            <Button variant={puzzle && risky ? 'costly' : 'secondary'} label="Quit to map" onPress={puzzle ? () => setLeaving(true) : onExit} />
+            {puzzle && risky && <Text style={styles.pauseNote}>Leaving a level costs a heart.</Text>}
           </View>
         </View>
       )}
+      {leaving && !lost && (
+        <Overlay onDismiss={() => keepPlaying()}>
+          <View style={styles.leave}>
+            <Text style={styles.leaveTitle}>Leave level?</Text>
+            <Text style={styles.leaveBody}>{risky ? "You'll lose a heart." : "This level won't be saved."}</Text>
+            <Button label="Keep playing" onPress={keepPlaying} />
+            <Button variant={risky ? 'costly' : 'secondary'} label="Leave" onPress={quit} />
+          </View>
+        </Overlay>
+      )}
+      {hintAd && (
+        // Covered like the pause screen: the clock is stopped, so no searching.
+        <View style={styles.cover}>
+          <Overlay onDismiss={() => hintAd === 'ask' && setHintAd(null)}>
+            <View style={styles.leave}>
+              <Text style={styles.askTitle}>Watch a short ad for a hint?</Text>
+              <Button
+                variant="ad"
+                label={hintAd === 'watching' ? 'Playing ad…' : 'Watch'}
+                icon="play"
+                onPress={watchForHint}
+                busy={hintAd === 'watching'}
+              />
+              <Button variant="link" label="Not now" onPress={() => setHintAd(null)} disabled={hintAd === 'watching'} />
+            </View>
+          </Overlay>
+        </View>
+      )}
+      {introTip && <InfoTip tip={introTip} onClose={closeIntroTip} />}
+      {reviveTip && lost && (
+        <InfoTip
+          tip="revive"
+          onClose={(dontShow) => {
+            if (dontShow) game.dismissTip('revive');
+            setReviveTip(false);
+          }}
+        />
+      )}
+      {outOfHearts && <OutOfHeartsDialog onRefilled={() => setOutOfHearts(false)} onClose={onExit} />}
     </SafeAreaView>
+  );
+}
+
+/** The countdown (or elapsed) readout; beats when time is nearly gone. */
+function Clock({ label, low }: { label: string; low?: boolean }) {
+  const beat = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!low) return;
+    const step = (toValue: number) => Animated.timing(beat, { toValue, duration: 500, useNativeDriver: true });
+    const loop = Animated.loop(Animated.sequence([step(1.12), step(1)]));
+    loop.start();
+    return () => {
+      loop.stop();
+      beat.setValue(1);
+    };
+  }, [low, beat]);
+
+  return (
+    <Animated.Text style={[styles.clock, low && { color: colors.danger }, { transform: [{ scale: beat }] }]}>{label}</Animated.Text>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  topBar: { height: 50, alignItems: 'center', justifyContent: 'center' },
-  timer: { color: colors.timer, fontSize: 30, fontWeight: 'bold', fontStyle: 'italic', fontVariant: ['tabular-nums'] },
-  pauseButton: { position: 'absolute', right: 4, top: 2 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  errorText: { color: colors.heading, textAlign: 'center', marginBottom: 16 },
-  boardWrap: { alignItems: 'center' },
-  labelRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, marginTop: 8 },
-  rule: { flex: 1, height: 1, backgroundColor: colors.white, marginHorizontal: 10 },
-  label: { color: colors.heading, fontSize: 25, fontWeight: 'bold' },
-  wordList: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 10, paddingBottom: 60, paddingTop: 4 },
-  wordCell: { width: '33.333%', paddingHorizontal: 2, paddingBottom: 5, alignItems: 'center' },
-  word: { color: colors.letter, fontSize: 18, fontWeight: 'bold', textAlign: 'center', alignSelf: 'stretch' },
-  wordFound: {
-    fontWeight: 'normal',
-    color: colors.board,
-    backgroundColor: colors.greyDark,
-    textDecorationLine: 'line-through',
-  },
-  overlay: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: colors.iceberg,
-    opacity: 0.98,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pauseTime: { color: colors.raspberry, fontSize: 50, marginBottom: 30 },
-  scorePage: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  checkmark: { width: 300, height: 270, maxWidth: '100%', marginBottom: 20 },
-  scoreText: { color: colors.heading, fontSize: 25, fontWeight: 'bold', textAlign: 'center', marginVertical: 4 },
-  scoreButtons: { marginTop: 24, alignItems: 'center' },
+  column: { flex: 1, width: '100%', maxWidth: 560, alignSelf: 'center', alignItems: 'center', paddingHorizontal: 8, paddingTop: 8, gap: 8 },
+  columnLost: { paddingHorizontal: 0, paddingTop: 0, gap: 0 },
+  hud: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
+  side: { width: 98 },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 6 },
+  leave: { backgroundColor: colors.sheet, borderRadius: 24, padding: 22, gap: 12, alignItems: 'center' },
+  askTitle: { fontFamily: fonts.display, fontSize: 24, color: colors.navy, textAlign: 'center' },
+  cover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.background },
+  leaveTitle: { fontFamily: fonts.display, fontSize: 26, color: colors.navy },
+  leaveBody: { fontFamily: fonts.bold, fontSize: 16, color: colors.body, textAlign: 'center' },
+  middle: { flex: 1, alignItems: 'center', minHeight: 50, justifyContent: 'center' },
+  hearts: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: colors.white, borderRadius: 999, paddingVertical: 6, paddingLeft: 10, paddingRight: 14 },
+  heartCount: { fontFamily: fonts.display, fontSize: 19, color: colors.navy },
+  levelLabel: { fontFamily: fonts.heavy, fontSize: 12, letterSpacing: 1, color: colors.muted },
+  clock: { fontFamily: fonts.display, fontSize: 30, lineHeight: 36, color: colors.ink, fontVariant: ['tabular-nums'] },
+  track: { alignSelf: 'stretch', marginHorizontal: 8, height: 8, borderRadius: 4, backgroundColor: colors.track, overflow: 'hidden' },
+  trackFill: { height: '100%', borderRadius: 4, backgroundColor: colors.accent },
+  boardWrap: { marginTop: 10 },
+  lostBoard: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', minHeight: 200 },
+  lowRing: { position: 'absolute', top: -3, left: -3, right: -3, bottom: -3, borderRadius: 27, borderWidth: 3, borderColor: 'rgba(224,72,90,0.7)' },
+  center: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
+  error: { fontFamily: fonts.bold, color: colors.navy, textAlign: 'center' },
+  pause: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 24 },
+  pauseTitle: { fontFamily: fonts.display, fontSize: 36, color: colors.navy },
+  pauseButtons: { width: '100%', maxWidth: 300, gap: 14 },
+  pauseNote: { fontFamily: fonts.bold, fontSize: 13, color: colors.muted, textAlign: 'center' },
 });

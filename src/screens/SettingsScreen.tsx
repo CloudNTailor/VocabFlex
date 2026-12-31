@@ -1,174 +1,193 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { stubAds, useAdReady } from '../ads/adService';
+import { Icon } from '../components/Icons';
+import { Button, CircleButton, Overlay } from '../components/ui';
 import { useBackHandler } from '../components/useBackHandler';
 import { LANGUAGES } from '../db/languages';
-import { Settings, WORD_COUNT_OPTIONS } from '../game/storage';
-import { GRID_SIZES } from '../game/types';
+import { useGameState } from '../state/GameState';
 import { colors, PENCIL_COLORS } from '../theme/colors';
+import { fonts } from '../theme/fonts';
 
-interface Props {
-  settings: Settings;
-  onChange: (settings: Settings) => void;
-  onBack: () => void;
-}
+export function SettingsScreen({ onBack }: { onBack: () => void }) {
+  const { settings, updateSettings, resetProgress, resetTips } = useGameState();
+  const [tipsReset, setTipsReset] = useState(false);
+  const adReady = useAdReady();
+  const [dialog, setDialog] = useState<'language' | 'reset' | null>(null);
+  const language = LANGUAGES.find((l) => l.code === settings.language)!.label;
 
-interface Choice {
-  value: string;
-  label: string;
-}
-
-type ChoiceKey = 'language' | 'gridSize' | 'wordCount';
-
-export function SettingsScreen({ settings, onChange, onBack }: Props) {
-  const [picking, setPicking] = useState<ChoiceKey | null>(null);
   useBackHandler(() => {
-    if (picking) setPicking(null);
-    else onBack();
+    onBack();
     return true;
   });
 
-  const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
-
-  const choices: Record<ChoiceKey, { title: string; options: Choice[]; current: string }> = {
-    language: {
-      title: 'Language',
-      options: LANGUAGES.map((l) => ({ value: l.code, label: l.label })),
-      current: settings.language,
-    },
-    gridSize: {
-      title: 'Grid size',
-      options: GRID_SIZES.map((n) => ({ value: String(n), label: `${n}x${n}` })),
-      current: String(settings.gridSize),
-    },
-    wordCount: {
-      title: 'Random word count',
-      options: WORD_COUNT_OPTIONS.map((n) => ({ value: String(n), label: String(n) })),
-      current: String(settings.wordCount),
-    },
-  };
-
-  const labelFor = (key: ChoiceKey) => choices[key].options.find((o) => o.value === choices[key].current)?.label ?? '';
-
-  const pick = (key: ChoiceKey, value: string) => {
-    if (key === 'language') set('language', value as Settings['language']);
-    else if (key === 'gridSize') set('gridSize', Number(value));
-    else set('wordCount', Number(value));
-    setPicking(null);
-  };
-
   return (
     <SafeAreaView style={styles.screen}>
-      <View style={styles.header}>
-        <Pressable onPress={onBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Back">
-          <Text style={styles.back}>‹</Text>
-        </Pressable>
-        <Text style={styles.title}>Settings</Text>
-        <View style={styles.back} />
-      </View>
-
-      <ScrollView contentContainerStyle={styles.list}>
-        <ChoiceRow title="Language" summary="Select language for word list" value={labelFor('language')} onPress={() => setPicking('language')} />
-        <ChoiceRow title="Grid size" summary="Number of rows and columns on the grid" value={labelFor('gridSize')} onPress={() => setPicking('gridSize')} />
-        <SwitchRow title="Allow substring" summary="Allow word in word or not" value={settings.allowSubstring} onChange={(v) => set('allowSubstring', v)} />
-        <SwitchRow title="Keep device awake" summary="Keep device awake while playing" value={settings.keepAwake} onChange={(v) => set('keepAwake', v)} />
-        <SwitchRow
-          title="Constant pencil color"
-          summary="Determines if found word pencil color is random or same"
-          value={settings.constantPencilColor}
-          onChange={(v) => set('constantPencilColor', v)}
-        />
-        <View style={[styles.row, !settings.constantPencilColor && styles.disabled]}>
-          <Text style={styles.rowTitle}>Pencil color</Text>
-          <Text style={styles.rowSummary}>Change pencil color</Text>
-          <View style={styles.swatches}>
-            {PENCIL_COLORS.map((c) => (
-              <Pressable
-                key={c}
-                disabled={!settings.constantPencilColor}
-                onPress={() => set('pencilColor', c)}
-                accessibilityRole="button"
-                accessibilityLabel={`Pencil color ${c}`}
-                style={[styles.swatch, { backgroundColor: c }, settings.pencilColor.toUpperCase() === c && styles.swatchSelected]}
-              />
-            ))}
-          </View>
+      <View style={styles.column}>
+        <View style={styles.header}>
+          <CircleButton label="Back to map" icon="back" iconSize={20} onPress={onBack} />
+          <Text style={styles.title}>Settings</Text>
         </View>
-        <SwitchRow title="Rounded pencil" summary="Square or rounded pencil" value={settings.roundedPencil} onChange={(v) => set('roundedPencil', v)} />
-        <SwitchRow title="Sound" summary="Sound On or Off" value={settings.sound} onChange={(v) => set('sound', v)} />
-        <ChoiceRow
-          title="Random word count"
-          summary="Number of random words to select from database"
-          value={labelFor('wordCount')}
-          onPress={() => setPicking('wordCount')}
-        />
-      </ScrollView>
 
-      <Modal visible={picking !== null} transparent animationType="fade" onRequestClose={() => setPicking(null)}>
-        <Pressable style={styles.backdrop} onPress={() => setPicking(null)}>
-          {picking && (
-            <Pressable style={styles.dialog} onPress={() => {}}>
-              <Text style={styles.dialogTitle}>{choices[picking].title}</Text>
-              <ScrollView>
-                {choices[picking].options.map((o) => {
-                  const selected = o.value === choices[picking].current;
+        <ScrollView contentContainerStyle={styles.list}>
+          <View style={styles.group}>
+            <Row label="Language" value={language} onPress={() => setDialog('language')} />
+          </View>
+          <Text style={styles.note}>Each language has its own map and progress.</Text>
+
+          <Text style={styles.section}>PLAY</Text>
+          <View style={styles.group}>
+            <Toggle label="Keep screen awake" value={settings.keepAwake} onChange={(keepAwake) => updateSettings({ keepAwake })} />
+            <Toggle label="Rounded pencil" value={settings.roundedPencil} onChange={(roundedPencil) => updateSettings({ roundedPencil })} />
+            <View style={styles.pencil}>
+              <Text style={styles.label}>Pencil colour</Text>
+              <View style={styles.swatches}>
+                {PENCIL_COLORS.map((color) => {
+                  const on = settings.pencilColor.toUpperCase() === color;
                   return (
-                    <Pressable key={o.value} onPress={() => pick(picking, o.value)} style={styles.option} accessibilityRole="button">
-                      <Text style={[styles.optionText, selected && styles.optionSelected]}>{(selected ? '● ' : '○ ') + o.label}</Text>
+                    <Pressable
+                      key={color}
+                      onPress={() => updateSettings({ pencilColor: color })}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={`Pencil colour ${color}`}
+                      style={[styles.swatchRing, on && { borderColor: colors.navy }]}
+                    >
+                      <View style={[styles.swatch, { backgroundColor: color }]} />
                     </Pressable>
                   );
                 })}
-              </ScrollView>
-            </Pressable>
+              </View>
+            </View>
+          </View>
+
+          <Text style={styles.section}>FEEDBACK</Text>
+          <View style={styles.group}>
+            <Toggle label="Sound" value={settings.sound} onChange={(sound) => updateSettings({ sound })} />
+            <Toggle label="Vibration" value={settings.haptics} onChange={(haptics) => updateSettings({ haptics })} />
+          </View>
+
+          <View style={[styles.group, { marginTop: 8 }]}>
+            <Row
+              label="Show tips again"
+              value={tipsReset ? 'Done' : undefined}
+              onPress={() => {
+                resetTips();
+                setTipsReset(true);
+              }}
+            />
+            <Row label={`Reset ${language} progress…`} danger onPress={() => setDialog('reset')} />
+          </View>
+
+          <Text style={styles.note}>
+            Word lists derived from FrequencyWords (OpenSubtitles.org) and Wiktionary via kaikki.org, CC BY-SA 4.0.
+          </Text>
+
+          {__DEV__ && (
+            <>
+              <Text style={styles.section}>DEVELOPER (DEV BUILDS ONLY)</Text>
+              <View style={styles.group}>
+                <Toggle label="Simulate rewarded ad loaded" value={adReady} onChange={stubAds.setReady} />
+              </View>
+            </>
           )}
-        </Pressable>
-      </Modal>
+        </ScrollView>
+      </View>
+
+      {dialog === 'language' && (
+        <Overlay onDismiss={() => setDialog(null)}>
+          <View style={styles.dialog}>
+            <Text style={styles.dialogTitle}>Language</Text>
+            <ScrollView>
+              {LANGUAGES.map((l) => (
+                <Pressable
+                  key={l.code}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    updateSettings({ language: l.code });
+                    setDialog(null);
+                  }}
+                  style={styles.option}
+                >
+                  <Text style={[styles.label, l.code === settings.language && { color: colors.ink }]}>{l.label}</Text>
+                  {l.code === settings.language && <Icon name="check" size={16} color={colors.accent} />}
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </Overlay>
+      )}
+      {dialog === 'reset' && (
+        <Overlay onDismiss={() => setDialog(null)}>
+          <View style={[styles.dialog, styles.confirm]}>
+            <Text style={styles.dialogTitle}>Start {language} over?</Text>
+            <Text style={styles.body}>Your map and best times for this language will be erased. Other languages and your hearts stay as they are.</Text>
+            <Button
+              variant="destructive"
+              label="Reset progress"
+              onPress={() => {
+                resetProgress();
+                setDialog(null);
+              }}
+            />
+            <Button variant="link" label="Cancel" onPress={() => setDialog(null)} />
+          </View>
+        </Overlay>
+      )}
     </SafeAreaView>
   );
 }
 
-function ChoiceRow({ title, summary, value, onPress }: { title: string; summary: string; value: string; onPress: () => void }) {
+function Row({ label, value, danger, onPress }: { label: string; value?: string; danger?: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={styles.row} accessibilityRole="button">
-      <Text style={styles.rowTitle}>{title}</Text>
-      <Text style={styles.rowSummary}>{summary}</Text>
-      <Text style={styles.rowValue}>{value}</Text>
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}>
+      <Text style={[styles.label, danger && { color: colors.dangerInk }]}>{label}</Text>
+      <View style={styles.rowEnd}>
+        {value ? <Text style={styles.value}>{value}</Text> : null}
+        {!danger && <Icon name="chevron" size={16} color={colors.accent} />}
+      </View>
     </Pressable>
   );
 }
 
-function SwitchRow({ title, summary, value, onChange }: { title: string; summary: string; value: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }) {
   return (
-    <View style={[styles.row, styles.switchRow]}>
-      <View style={styles.switchText}>
-        <Text style={styles.rowTitle}>{title}</Text>
-        <Text style={styles.rowSummary}>{summary}</Text>
-      </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.iceberg, false: '#B8C0BE' }} thumbColor={value ? colors.heading : '#F4F4F4'} />
+    <View style={styles.row}>
+      <Text style={styles.label}>{label}</Text>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        accessibilityLabel={label}
+        trackColor={{ true: colors.accent, false: '#C9D1D4' }}
+        thumbColor={colors.white}
+        // react-native-web colours the on-thumb separately.
+        {...{ activeThumbColor: colors.white }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingTop: 10 },
-  back: { width: 40, color: colors.heading, fontSize: 40 },
-  title: { flex: 1, color: colors.heading, fontSize: 28, textAlign: 'center', padding: 10 },
-  list: { paddingBottom: 30, maxWidth: 600, width: '100%', alignSelf: 'center' },
-  row: { paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#C9D0CE' },
-  disabled: { opacity: 0.4 },
-  switchRow: { flexDirection: 'row', alignItems: 'center' },
-  switchText: { flex: 1, paddingRight: 12 },
-  rowTitle: { color: colors.letter, fontSize: 18 },
-  rowSummary: { color: colors.grey, fontSize: 14, marginTop: 2 },
-  rowValue: { color: colors.heading, fontSize: 16, fontWeight: 'bold', marginTop: 4 },
-  swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
-  swatch: { width: 34, height: 34, borderRadius: 17, borderWidth: 2, borderColor: 'transparent' },
-  swatchSelected: { borderColor: colors.letter },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  dialog: { backgroundColor: colors.background, borderRadius: 10, width: '100%', maxWidth: 360, maxHeight: '80%', paddingVertical: 12 },
-  dialogTitle: { color: colors.heading, fontSize: 20, fontWeight: 'bold', paddingHorizontal: 20, paddingBottom: 8 },
-  option: { paddingHorizontal: 20, paddingVertical: 12 },
-  optionText: { color: colors.letter, fontSize: 17 },
-  optionSelected: { color: colors.heading, fontWeight: 'bold' },
+  column: { flex: 1, width: '100%', maxWidth: 560, alignSelf: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
+  title: { fontFamily: fonts.display, fontSize: 28, color: colors.navy },
+  list: { paddingHorizontal: 16, paddingBottom: 30, gap: 8 },
+  group: { backgroundColor: colors.white, borderRadius: 20, overflow: 'hidden' },
+  row: { minHeight: 56, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottomWidth: 1, borderBottomColor: colors.divider },
+  rowEnd: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  label: { fontFamily: fonts.heavy, fontSize: 16, color: colors.navy, flexShrink: 1 },
+  value: { fontFamily: fonts.heavy, fontSize: 15, color: colors.ink },
+  note: { fontFamily: fonts.bold, fontSize: 13, color: colors.muted, paddingHorizontal: 8 },
+  section: { fontFamily: fonts.heavy, fontSize: 12, letterSpacing: 1, color: colors.muted, paddingHorizontal: 8, paddingTop: 6 },
+  pencil: { padding: 16, gap: 10 },
+  swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  swatchRing: { width: 42, height: 42, borderRadius: 21, borderWidth: 3, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  swatch: { width: 30, height: 30, borderRadius: 15 },
+  dialog: { backgroundColor: colors.sheet, borderRadius: 24, paddingVertical: 16, maxHeight: '100%' },
+  dialogTitle: { fontFamily: fonts.display, fontSize: 22, color: colors.navy, paddingHorizontal: 20, paddingBottom: 8 },
+  option: { minHeight: 46, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  confirm: { gap: 10, paddingHorizontal: 4 },
+  body: { fontFamily: fonts.bold, fontSize: 15, lineHeight: 22, color: colors.body, paddingHorizontal: 20 },
 });

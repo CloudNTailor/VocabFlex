@@ -1,73 +1,113 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { useBackHandler } from './src/components/useBackHandler';
-import { WordSourceProvider } from './src/db/WordSourceProvider';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings, Settings } from './src/game/storage';
-import { BestTimesScreen } from './src/screens/BestTimesScreen';
-import { GameScreen } from './src/screens/GameScreen';
-import { HomeScreen } from './src/screens/HomeScreen';
+import { wordDatabaseStep } from './src/db/wordDatabase';
+import { loadState, SavedState } from './src/game/storage';
+import { createLoader, INITIAL_LOAD_STATE, LoadState } from './src/loading/loadSteps';
+import { GameScreen, WinResult } from './src/screens/GameScreen';
+import { LoadingScreen } from './src/screens/LoadingScreen';
+import { MapScreen } from './src/screens/MapScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
-import { colors } from './src/theme/colors';
+import { WinScreen } from './src/screens/WinScreen';
+import { GameStateProvider } from './src/state/GameState';
+import { fontsStep } from './src/theme/fonts';
 
-type Screen = 'home' | 'game' | 'bestTimes' | 'settings';
+// Keep the native splash up until the loading screen has drawn the same logo.
+SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({ fade: true, duration: 150 });
 
-function Loading() {
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' }}>
-      <ActivityIndicator color={colors.timer} size="large" />
-    </View>
-  );
-}
+type Screen =
+  | { name: 'map'; celebrateFrom?: number; openLevel?: number }
+  | { name: 'game'; level: number }
+  | { name: 'win'; result: WinResult }
+  | { name: 'settings' };
 
 function Root() {
-  const [screen, setScreen] = useState<Screen>('home');
-  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [loaded, setLoaded] = useState(false);
+  const [screen, setScreen] = useState<Screen>({ name: 'map' });
+  const toMap = () => setScreen({ name: 'map' });
 
-  useEffect(() => {
-    loadSettings().then((s) => {
-      setSettings(s);
-      setLoaded(true);
-    });
-  }, []);
-
-  // The other screens handle back themselves; on home, let Android close the app.
-  useBackHandler(() => false);
-
-  if (!loaded) return <Loading />;
-
-  const goHome = () => setScreen('home');
-
-  switch (screen) {
+  switch (screen.name) {
     case 'game':
-      return <GameScreen settings={settings} onExit={goHome} />;
-    case 'bestTimes':
-      return <BestTimesScreen onBack={goHome} />;
-    case 'settings':
       return (
-        <SettingsScreen
-          settings={settings}
-          onChange={(next) => {
-            setSettings(next);
-            saveSettings(next);
-          }}
-          onBack={goHome}
+        <GameScreen
+          level={screen.level}
+          onExit={toMap}
+          onWin={(result) => setScreen({ name: 'win', result })}
         />
       );
+    case 'win': {
+      // The map only animates when the win opened a new level.
+      const celebrateFrom = screen.result.advanced ? screen.result.level : undefined;
+      return (
+        <WinScreen
+          result={screen.result}
+          onNext={() => setScreen({ name: 'map', celebrateFrom, openLevel: screen.result.level + 1 })}
+          onMap={() => setScreen({ name: 'map', celebrateFrom })}
+        />
+      );
+    }
+    case 'settings':
+      return <SettingsScreen onBack={toMap} />;
     default:
-      return <HomeScreen onPlay={() => setScreen('game')} onBestTimes={() => setScreen('bestTimes')} onSettings={() => setScreen('settings')} />;
+      return (
+        <MapScreen
+          celebrateFrom={screen.celebrateFrom}
+          openLevel={screen.openLevel}
+          onPlay={(level) => setScreen({ name: 'game', level })}
+          onSettings={() => setScreen({ name: 'settings' })}
+        />
+      );
   }
 }
 
 export default function App() {
+  const [load, setLoad] = useState<LoadState>(INITIAL_LOAD_STATE);
+  const [appDrawn, setAppDrawn] = useState(false);
+  const [loadingGone, setLoadingGone] = useState(false);
+  const saved = useRef<SavedState | null>(null);
+  const [loader] = useState(() =>
+    createLoader(
+      [
+        fontsStep,
+        wordDatabaseStep,
+        {
+          id: 'progress',
+          label: 'Opening your map',
+          run: async () => {
+            saved.current = await loadState(Date.now());
+          },
+        },
+      ],
+      setLoad,
+    ),
+  );
+
+  useEffect(() => {
+    loader.run();
+  }, [loader]);
+
   return (
     <SafeAreaProvider>
-      <WordSourceProvider fallback={<Loading />}>
-        <Root />
-      </WordSourceProvider>
+      <View style={styles.root}>
+        {load.status === 'ready' && (
+          // Mounted beneath the loading screen, so the map is drawn before it shows.
+          <View style={styles.root} onLayout={() => requestAnimationFrame(() => setAppDrawn(true))}>
+            <GameStateProvider initial={saved.current!}>
+              <Root />
+            </GameStateProvider>
+          </View>
+        )}
+        {!loadingGone && (
+          <LoadingScreen state={load} appDrawn={appDrawn} onRetry={() => loader.run()} onDone={() => setLoadingGone(true)} />
+        )}
+      </View>
       <StatusBar style="dark" />
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+});

@@ -1,0 +1,14 @@
+{
+  "en": {
+    "locale": "en",
+    "alphabet": "abcdefghijklmnopqrstuvwxyz",
+    "fold": {},
+    "partsOfSpeech": ["noun", "verb", "adjective"]
+  },
+  "tr": {
+    "locale": "tr",
+    "alphabet": "abcçdefgğhıijklmnoöprsştuüvyz",
+    "fold": { "â": "a", "î": "i", "û": "u" },
+    "partsOfSpeech": ["noun"]
+  }
+}

@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# word-list sources downloaded by `npm run words:fetch`
+/data/cache/

@@ -1,22 +1,10 @@
-/** Language codes double as table names in the bundled wordsearch.db. */
+/**
+ * The languages the game ships. Adding one means an entry here and in
+ * data/languages.json, a data/words/<code>.csv, then `npm run words`.
+ */
 export const LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'tr', label: 'Türkçe' },
-  { code: 'de', label: 'Deutsch' },
-  { code: 'fr', label: 'Français' },
-  { code: 'es', label: 'Español' },
-  { code: 'it', label: 'Italiano' },
-  { code: 'pt', label: 'Português' },
-  { code: 'nl', label: 'Nederlands' },
-  { code: 'sv', label: 'Svenska' },
-  { code: 'da', label: 'Dansk' },
-  { code: 'fi', label: 'Suomi' },
-  { code: 'pl', label: 'Polski' },
-  { code: 'cs', label: 'Čeština' },
-  { code: 'hu', label: 'Magyar' },
-  { code: 'ro', label: 'Română' },
-  { code: 'el', label: 'Ελληνικά' },
-  { code: 'ru', label: 'Русский' },
 ] as const;
 
 export type LanguageCode = (typeof LANGUAGES)[number]['code'];

@@ -1,0 +1,9 @@
+{
+  "databaseName": "words-v1.db",
+  "contentVersion": 1,
+  "hash": "89ef6bc415dbf8b0",
+  "counts": {
+    "en": 10000,
+    "tr": 10000
+  }
+}
