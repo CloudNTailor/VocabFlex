@@ -181,11 +181,14 @@ async function build(code) {
 
   const blocklistFile = at('data', 'blocklist', `${code}.txt`);
   const blocklist = lib.parseBlocklist(fs.existsSync(blocklistFile) ? lib.readText(blocklistFile) : '');
+  const stemsFile = at('data', 'blocklist', `${code}-stems.txt`);
+  const stems = lib.parseStems(fs.existsSync(stemsFile) ? lib.readText(stemsFile) : '');
   const accepted = [];
   const rejected = {};
   const offensive = [];
   for (const [word, info] of entries) {
-    const { out, part } = judge(word, info, names, rules, code, blocklist);
+    let { out, part } = judge(word, info, names, rules, code, blocklist);
+    if (!out && stems.some((stem) => stem.test(word))) out = 'offensive stem';
     if (out) {
       (rejected[out] ??= []).push(word);
       if (out === 'offensive') offensive.push(word);
@@ -222,7 +225,12 @@ async function build(code) {
   console.log(code, JSON.stringify({ ...stats, folded: folded.size }));
 }
 
-(async () => {
-  const codes = process.argv.slice(2);
-  for (const code of codes.length ? codes : Object.keys(SOURCES)) await build(code);
-})();
+// fetch-accept.cjs reads the same sources with the same rules.
+module.exports = { SOURCES, BAD_TAGS, FORM_GLOSS, download, lines, readFrequencies };
+
+if (require.main === module) {
+  (async () => {
+    const codes = process.argv.slice(2);
+    for (const code of codes.length ? codes : Object.keys(SOURCES)) await build(code);
+  })();
+}

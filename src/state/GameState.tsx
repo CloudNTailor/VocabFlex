@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { failAttempt, reviveAttempt, startAttempt, winAttempt } from '../game/attempt';
+import { BonusResult, completeBonusLevels, GemState, recordBonus, spendGems } from '../game/gems';
 import { addHeart, HeartsState, syncHearts } from '../game/hearts';
 import { completeLevel, LanguageProgress, progressFor, resetLanguage } from '../game/progress';
 import { SavedState, Settings, STORAGE_KEYS, TipId, write } from '../game/storage';
@@ -21,6 +22,11 @@ interface GameStateValue {
   /** Gives it back for a try that goes on after failing. */
   reviveAttempt: () => void;
   addHeart: () => void;
+  gems: GemState;
+  /** Records a bonus word found on a level, paying for it if it still can. */
+  recordBonus: (level: number, word: string) => Omit<BonusResult, 'state'>;
+  /** False, and nothing taken, if the balance is short. */
+  spendGems: (cost: number) => boolean;
   seenTips: TipId[];
   dismissTip: (tip: TipId) => void;
   resetTips: () => void;
@@ -78,10 +84,17 @@ export function GameStateProvider({ initial, children }: { initial: SavedState; 
       progress: progressFor(state.progress, state.settings.language),
       completeLevel: (level, seconds) => {
         const result = completeLevel(current().progress, current().settings.language, level, seconds);
+        commit('gems', completeBonusLevels(current().gems, current().settings.language, [level]));
         commit('progress', result.progress);
         return result;
       },
-      resetProgress: () => commit('progress', resetLanguage(current().progress, current().settings.language)),
+      resetProgress: () => {
+        const { language } = current().settings;
+        // Levels already won stay closed to pay after their progress is gone.
+        const won = Array.from({ length: progressFor(current().progress, language).current - 1 }, (_, i) => i + 1);
+        commit('gems', completeBonusLevels(current().gems, language, won));
+        commit('progress', resetLanguage(current().progress, language));
+      },
       hearts: state.hearts,
       startAttempt: () => {
         const { hearts, held } = startAttempt(current().hearts, Date.now());
@@ -92,6 +105,19 @@ export function GameStateProvider({ initial, children }: { initial: SavedState; 
       failAttempt: () => commit('hearts', failAttempt(current().hearts, Date.now())),
       reviveAttempt: () => commit('hearts', reviveAttempt(current().hearts, Date.now())),
       addHeart: () => commit('hearts', addHeart(current().hearts, Date.now())),
+      gems: state.gems,
+      recordBonus: (level, word) => {
+        const { language } = current().settings;
+        const completed = level < progressFor(current().progress, language).current;
+        const { state: gems, ...result } = recordBonus(current().gems, language, level, word, completed);
+        if (gems !== current().gems) commit('gems', gems);
+        return result;
+      },
+      spendGems: (cost) => {
+        const gems = spendGems(current().gems, cost);
+        if (gems) commit('gems', gems);
+        return !!gems;
+      },
       seenTips: state.tips,
       dismissTip: (tip) => commit('tips', [...new Set([...current().tips, tip])]),
       resetTips: () => commit('tips', []),

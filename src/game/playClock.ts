@@ -27,11 +27,11 @@ export function clockRuns(state: {
   boardReady: boolean;
   paused: boolean;
   lost: boolean;
-  /** An explanation is on screen. */
+  /** An explanation is on screen, or about to be. */
   tip: boolean;
-  /** The hint-for-an-ad question is open, or its ad is playing. */
-  hintAd: boolean;
+  /** The hint prompt (with its ad) or the bonus list is over the board. */
+  covered: boolean;
   finished: boolean;
 }): boolean {
-  return state.boardReady && !state.paused && !state.lost && !state.tip && !state.hintAd && !state.finished;
+  return state.boardReady && !state.paused && !state.lost && !state.tip && !state.covered && !state.finished;
 }

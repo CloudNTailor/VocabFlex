@@ -26,6 +26,8 @@ export interface WordSource {
   countByLength(language: LanguageCode, minLength: number, maxLength: number, filter: WordFilter): Promise<Record<number, number>>;
   /** Upper-case words, in the order of `picks`. */
   wordsAt(language: LanguageCode, picks: WordPick[], filter: WordFilter): Promise<string[]>;
+  /** Whether an upper-case word is on the accept list (bonus words). */
+  isAccepted(language: LanguageCode, word: string): Promise<boolean>;
 }
 
 /** FROM and WHERE for the words matching a language, filter and length range. */
@@ -44,6 +46,11 @@ function matching(language: LanguageCode, { maxTier, theme }: WordFilter, minLen
  */
 export function sqliteWordSource(db: SQLiteDatabase): WordSource {
   return {
+    async isAccepted(language, word) {
+      // A primary key lookup, quick enough to run on swipe release.
+      return !!(await db.getFirstAsync('SELECT 1 FROM accept_word WHERE language = ? AND word = ?', [language, word]));
+    },
+
     async countByLength(language, minLength, maxLength, filter) {
       const { sql, params } = matching(language, filter, minLength, maxLength);
       const rows = await db.getAllAsync<{ n: number; c: number }>(
@@ -81,7 +88,11 @@ export interface WordList {
 }
 
 /** In-memory word source with the same ordering as the SQLite one (web build and tests). */
-export function listWordSource(lists: Partial<Record<LanguageCode, WordList>>): WordSource {
+export function listWordSource(
+  lists: Partial<Record<LanguageCode, WordList>>,
+  accept: Partial<Record<LanguageCode, string[]>> = {},
+): WordSource {
+  const accepted = new Map<LanguageCode, Set<string>>();
   const byLength = (language: LanguageCode, { maxTier, theme }: WordFilter) => {
     const list = lists[language];
     const themed = theme ? new Set(list?.themes[theme]) : null;
@@ -97,6 +108,11 @@ export function listWordSource(lists: Partial<Record<LanguageCode, WordList>>): 
   };
 
   return {
+    async isAccepted(language, word) {
+      let set = accepted.get(language);
+      if (!set) accepted.set(language, (set = new Set(accept[language])));
+      return set.has(word);
+    },
     async countByLength(language, minLength, maxLength, filter) {
       const counts: Record<number, number> = {};
       for (const [length, words] of byLength(language, filter)) {

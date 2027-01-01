@@ -16,16 +16,19 @@ interface Props {
   language: string;
 }
 
+/** "Found 3 of 8", shown above the words. */
+export function Tally({ found, total }: { found: number; total: number }) {
+  return (
+    <Text style={styles.tally}>
+      Found <Text style={styles.tallyCount}>{found}</Text> of {total}
+    </Text>
+  );
+}
+
 /** The words under the grid: either spelled out, or only their lengths. */
 export function WordList({ mode, words, found, hinted, language }: Props) {
   const done = new Set(found);
   const marked = new Set(hinted);
-  const tally = (
-    <Text style={styles.tally}>
-      Found <Text style={styles.tallyCount}>{found.length}</Text> of {words.length}
-    </Text>
-  );
-
   if (mode === 'lengths') {
     // Remaining lengths first, shortest to longest, then the found ones.
     const chips = words
@@ -34,7 +37,6 @@ export function WordList({ mode, words, found, hinted, language }: Props) {
     return (
       <ScrollView style={styles.fill} contentContainerStyle={styles.panelWrap}>
         <View style={styles.panel}>
-          {tally}
           <View style={styles.meter}>
             <View style={[styles.meterFill, { width: `${(found.length / words.length) * 100}%` }]} />
           </View>
@@ -60,7 +62,6 @@ export function WordList({ mode, words, found, hinted, language }: Props) {
   const compact = words.length > 9;
   return (
     <View style={styles.fill}>
-      {tally}
       <ScrollView contentContainerStyle={styles.grid}>
         {sorted.map(({ word, index }) => (
           <View key={index} style={styles.cell}>
@@ -81,7 +82,7 @@ export function WordList({ mode, words, found, hinted, language }: Props) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1, alignSelf: 'stretch' },
-  tally: { fontFamily: fonts.display, fontSize: 20, color: colors.navy, textAlign: 'center' },
+  tally: { fontFamily: fonts.display, fontSize: 20, color: colors.navy },
   tallyCount: { color: colors.ink },
   grid: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 4, paddingBottom: 8 },
   cell: { width: '33.333%', padding: 3 },

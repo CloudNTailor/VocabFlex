@@ -1,0 +1,22 @@
+# Regular expressions, one per line. No puzzle or bonus word may match one; a
+# matching bonus word is dropped, catching inflections and derivations the dictionary tags miss.
+# sikke (coin), siklon, siklamen and götür- (take) are ordinary words.
+^sik(?!ke|l)
+orospu
+^yarr?a[kğ]
+^amc[ıi][kğ]
+^amın[ae]$
+^göt(?!ür)
+^piç
+pezeven[kg]
+^puşt
+^ibne
+^kahpe
+^bok(?!s)
+^taşa[kğ]
+^yavşa[kğ]
+^kalta[kğ]
+^sürtü[kğ]
+^fahişe
+^tecavüz
+^dalyara[kğ]

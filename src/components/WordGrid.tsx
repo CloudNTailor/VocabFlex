@@ -21,6 +21,8 @@ interface Props {
   size: number;
   disabled?: boolean;
   onSelectionComplete: (cells: Cell[]) => void;
+  /** A finger went down on the board. */
+  onSelectionStart?: () => void;
 }
 
 /** A pill from the first to the last letter of a word. */
@@ -81,7 +83,7 @@ function HintRing({ cell, cellSize }: { cell: Cell; cellSize: number }) {
   );
 }
 
-export function WordGrid({ puzzle, found, hints, selectionColor, rounded, size, disabled, onSelectionComplete }: Props) {
+export function WordGrid({ puzzle, found, hints, selectionColor, rounded, size, disabled, onSelectionComplete, onSelectionStart }: Props) {
   const { size: count, grid, placements } = puzzle;
   const padding = size < 340 ? 6 : 10;
   const board = size - padding * 2;
@@ -91,8 +93,8 @@ export function WordGrid({ puzzle, found, hints, selectionColor, rounded, size, 
   const [selection, setSelection] = useState<Cell[]>([]);
 
   // PanResponder is created once, so it reads the latest props through a ref.
-  const latest = useRef({ count, cellSize, disabled, onSelectionComplete });
-  latest.current = { count, cellSize, disabled, onSelectionComplete };
+  const latest = useRef({ count, cellSize, disabled, onSelectionComplete, onSelectionStart });
+  latest.current = { count, cellSize, disabled, onSelectionComplete, onSelectionStart };
   const start = useRef<Cell | null>(null);
   const current = useRef<Cell[]>([]);
 
@@ -114,6 +116,7 @@ export function WordGrid({ puzzle, found, hints, selectionColor, rounded, size, 
       onPanResponderGrant: (e) => {
         start.current = cellAt(e.nativeEvent.locationX, e.nativeEvent.locationY);
         update([start.current]);
+        latest.current.onSelectionStart?.();
       },
       onPanResponderMove: (e) => {
         if (!start.current) return;

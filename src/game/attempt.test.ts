@@ -11,7 +11,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 import { watchForReward } from '../ads/reward';
 import { failAttempt, reviveAttempt, startAttempt, winAttempt } from './attempt';
 import { HEART_REGEN_MS as R, HeartsState, initialHearts, MAX_HEARTS, msToNextHeart, syncHearts } from './hearts';
-import { HINTS_PER_ATTEMPT, hintOffer, pickHint, REWARDED_HINTS_PER_ATTEMPT } from './hints';
+import { HINTS_PER_ATTEMPT, hintButtonLook, hintChoices, hintOffer, pickHint, REWARDED_HINTS_PER_ATTEMPT } from './hints';
 import { costsHeart, levelSpec } from './levels';
 import { clockRuns, createPlayClock } from './playClock';
 import { loadState, STORAGE_KEYS, write } from './storage';
@@ -97,22 +97,31 @@ describe('attempts', () => {
 });
 
 describe('hints', () => {
-  const offer = (used: number, adReady = true, openWords = 5, rewardedLimit?: number) => hintOffer({ used, adReady, openWords, rewardedLimit });
+  const offer = (used: number, openWords = 5) => hintOffer({ used, openWords });
 
-  it('gives one free hint, then any number for an ad', () => {
+  it('gives one free hint, then asks how to pay for each further one', () => {
     expect(HINTS_PER_ATTEMPT).toBe(1);
     expect(REWARDED_HINTS_PER_ATTEMPT).toBe(Infinity);
     expect(offer(0)).toBe('free');
-    expect(offer(0, false)).toBe('free');
-    expect(offer(1)).toBe('ad');
-    expect(offer(20)).toBe('ad');
+    expect(offer(1)).toBe('choose');
+    expect(offer(20)).toBe('choose');
+    expect(offer(0, 0)).toBe('off');
+    expect(offer(1, 0)).toBe('off');
   });
 
-  it('is off without an ad, past a cap, or with nothing left to point out', () => {
-    expect(offer(1, false)).toBe('off');
-    expect(offer(2, true, 5, 2)).toBe('ad');
-    expect(offer(3, true, 5, 2)).toBe('off');
-    expect(offer(0, true, 0)).toBe('off');
+  it('offers a video only with an ad ready and under the cap', () => {
+    const video = (adReady: boolean, videoUsed = 0, videoLimit?: number) => hintChoices({ openWords: 3, balance: 0, adReady, videoUsed, videoLimit }).video;
+    expect(video(true, 20)).toBe(true);
+    expect(video(false)).toBe(false);
+    expect(video(true, 2, 2)).toBe(false);
+  });
+
+  it('shows the meter and the badge that comes first', () => {
+    expect(hintButtonLook({ offer: 'free', balance: 120, adReady: true })).toEqual({ fill: 1, ready: true, badge: 'free' });
+    expect(hintButtonLook({ offer: 'choose', balance: 100, adReady: true })).toEqual({ fill: 1, ready: true, badge: 'gem' });
+    expect(hintButtonLook({ offer: 'choose', balance: 40, adReady: true })).toEqual({ fill: 0.4, ready: false, badge: 'ad' });
+    expect(hintButtonLook({ offer: 'choose', balance: 0, adReady: false })).toEqual({ fill: 0, ready: false, badge: null });
+    expect(hintButtonLook({ offer: 'off', balance: 500, adReady: true })).toEqual({ fill: 1, ready: false, badge: null });
   });
 
   it('points at a word that is neither found nor hinted', () => {
@@ -123,9 +132,9 @@ describe('hints', () => {
 
   it('keeps the clock still through the question and the ad, then carries on', async () => {
     const clock = createPlayClock();
-    const flags = { boardReady: true, paused: false, lost: false, tip: false, hintAd: false, finished: false };
+    const flags = { boardReady: true, paused: false, lost: false, tip: false, covered: false, finished: false };
     let now = 0;
-    const apply = (hintAd: boolean) => (clockRuns({ ...flags, hintAd }) ? clock.start(now) : clock.stop(now));
+    const apply = (covered: boolean) => (clockRuns({ ...flags, covered }) ? clock.start(now) : clock.stop(now));
 
     apply(false);
     now = 10_000;
@@ -147,9 +156,9 @@ describe('hints', () => {
   });
 
   it('stops the clock for pause, tips and the lose sheet as well', () => {
-    const flags = { boardReady: true, paused: false, lost: false, tip: false, hintAd: false, finished: false };
+    const flags = { boardReady: true, paused: false, lost: false, tip: false, covered: false, finished: false };
     expect(clockRuns(flags)).toBe(true);
-    for (const key of ['paused', 'lost', 'tip', 'hintAd', 'finished'] as const) expect(clockRuns({ ...flags, [key]: true })).toBe(false);
+    for (const key of ['paused', 'lost', 'tip', 'covered', 'finished'] as const) expect(clockRuns({ ...flags, [key]: true })).toBe(false);
     expect(clockRuns({ ...flags, boardReady: false })).toBe(false);
   });
 });

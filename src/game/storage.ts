@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PENCIL_COLORS } from '../theme/colors';
 import { DEFAULT_LANGUAGE, LanguageCode, isLanguageCode } from '../db/languages';
+import { GemState, sanitizeGems } from './gems';
 import { HeartsState, sanitizeHearts } from './hearts';
 import { Progress, sanitizeProgress } from './progress';
 
@@ -9,6 +10,7 @@ export const STORAGE_KEYS = {
   progress: 'vocabflex.progress.v1',
   hearts: 'vocabflex.hearts.v1',
   tips: 'vocabflex.tips.v1',
+  gems: 'vocabflex.gems.v1',
 } as const;
 
 export interface Settings {
@@ -46,7 +48,7 @@ export function sanitizeSettings(raw: unknown): Settings {
 }
 
 /** One-time explanations the player has ticked "don't show again" on. */
-export type TipId = 'hearts' | 'lengths' | 'revive' | 'hints';
+export type TipId = 'hearts' | 'lengths' | 'revive' | 'hints' | 'bonus';
 
 /** Missing or corrupt data reads as null; storage problems never interrupt play. */
 async function read(key: string): Promise<unknown> {
@@ -71,17 +73,19 @@ export interface SavedState {
   progress: Progress;
   hearts: HeartsState;
   tips: TipId[];
+  gems: GemState;
 }
 
 export async function loadState(now: number): Promise<SavedState> {
-  const [settings, progress, hearts, tips] = await Promise.all(
-    [STORAGE_KEYS.settings, STORAGE_KEYS.progress, STORAGE_KEYS.hearts, STORAGE_KEYS.tips].map(read),
+  const [settings, progress, hearts, tips, gems] = await Promise.all(
+    [STORAGE_KEYS.settings, STORAGE_KEYS.progress, STORAGE_KEYS.hearts, STORAGE_KEYS.tips, STORAGE_KEYS.gems].map(read),
   );
   return {
     settings: sanitizeSettings(settings),
     progress: sanitizeProgress(progress),
     hearts: sanitizeHearts(hearts, now),
     tips: Array.isArray(tips) ? (tips as TipId[]) : [],
+    gems: sanitizeGems(gems),
   };
 }
 

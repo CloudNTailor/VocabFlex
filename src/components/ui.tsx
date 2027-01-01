@@ -11,6 +11,8 @@ type ButtonProps = {
   /** `costly` spends a heart and says so; `ad` is a reward for watching one. */
   variant?: keyof typeof BUTTONS | 'link';
   icon?: IconName;
+  /** A picture with its own colours, in place of `icon`. */
+  iconNode?: React.ReactNode;
   /** Smaller second line. */
   detail?: string;
   /** Working on it: keeps its colours, shows a spinner and can't be pressed. */
@@ -23,7 +25,7 @@ const EDGE = 4;
 const PRESSED_SHIFT = 3;
 const DISABLED_SHIFT = 2;
 
-export function Button({ label, onPress, variant = 'primary', icon, detail, busy, disabled }: ButtonProps) {
+export function Button({ label, onPress, variant = 'primary', icon, iconNode, detail, busy, disabled }: ButtonProps) {
   const role = variant === 'link' ? null : BUTTONS[variant];
   const ink = disabled ? BUTTON_DISABLED.ink : role ? role.ink : BUTTON_LINK.ink;
   const costly = variant === 'costly';
@@ -40,7 +42,7 @@ export function Button({ label, onPress, variant = 'primary', icon, detail, busy
       {({ pressed }) => {
         const face = (
           <>
-            {busy ? <ActivityIndicator size="small" color={ink} /> : icon && <Icon name={icon} size={18} color={ink} />}
+            {busy ? <ActivityIndicator size="small" color={ink} /> : iconNode ?? (icon && <Icon name={icon} size={18} color={ink} />)}
             <View style={styles.buttonText}>
               <Text style={[styles.label, !role && styles.linkLabel, { color: ink }]}>{label}</Text>
               {detail ? <Text style={[styles.detail, { color: ink }]}>{detail}</Text> : null}
@@ -79,12 +81,10 @@ export function Button({ label, onPress, variant = 'primary', icon, detail, busy
   );
 }
 
-/** Round raised button holding an icon, with an optional count on its corner. */
-export function CircleButton({ icon, iconSize = 24, badge, onPress, label, disabled, style }: {
+/** Round raised button holding an icon. */
+export function CircleButton({ icon, iconSize = 24, onPress, label, disabled, style }: {
   icon: IconName;
   iconSize?: number;
-  /** A count, or `ad` to show that an ad pays for the next use. */
-  badge?: number | 'ad';
   onPress: () => void;
   label: string;
   disabled?: boolean;
@@ -113,21 +113,6 @@ export function CircleButton({ icon, iconSize = 24, badge, onPress, label, disab
           >
             <Icon name={icon} size={iconSize} color={disabled ? c.disabledInk : c.ink} />
           </View>
-          {badge === 'ad' && (
-            <View style={[styles.badge, styles.adBadge, { backgroundColor: disabled ? c.disabledBadge : BUTTONS.ad.fill }]}>
-              <Icon name="play" size={10} color={disabled ? c.disabledBadgeInk : BUTTONS.ad.ink} />
-            </View>
-          )}
-          {typeof badge === 'number' && (
-            <Text
-              style={[
-                styles.badge,
-                { backgroundColor: disabled ? c.disabledBadge : c.badge, color: disabled ? c.disabledBadgeInk : c.badgeInk },
-              ]}
-            >
-              {badge}
-            </Text>
-          )}
         </>
       )}
     </Pressable>
@@ -138,10 +123,12 @@ export function CircleButton({ icon, iconSize = 24, badge, onPress, label, disab
  * Dimmed layer with a card in the middle or a sheet at the bottom. Android back
  * calls `onDismiss`.
  */
-export function Overlay({ children, onDismiss, placement = 'center' }: {
+export function Overlay({ children, onDismiss, placement = 'center', dim = true }: {
   children: React.ReactNode;
   onDismiss: () => void;
   placement?: 'center' | 'bottom';
+  /** Off over a cover that should keep its own colour. */
+  dim?: boolean;
 }) {
   const enter = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -154,7 +141,7 @@ export function Overlay({ children, onDismiss, placement = 'center' }: {
 
   return (
     <View style={[styles.overlay, placement === 'bottom' ? styles.atBottom : styles.atCenter]}>
-      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onDismiss} accessibilityLabel="Close" />
+      <Pressable style={[StyleSheet.absoluteFill, dim && { backgroundColor: colors.scrim }]} onPress={onDismiss} accessibilityLabel="Close" />
       <Animated.View
         style={[
           placement === 'bottom' ? styles.sheetWrap : styles.cardWrap,
@@ -184,11 +171,6 @@ const styles = StyleSheet.create({
   circle: { width: 46, height: 49 },
   circleEdge: { position: 'absolute', left: 0, top: 3, width: 46, height: 46, borderRadius: 23, backgroundColor: CIRCLE_BUTTON.edge },
   circleFace: { width: 46, height: 46, borderRadius: 23, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  badge: {
-    position: 'absolute', top: -5, right: -5, minWidth: 20, height: 20, borderRadius: 10, overflow: 'hidden',
-    fontFamily: fonts.heavy, fontSize: 12, lineHeight: 20, textAlign: 'center',
-  },
-  adBadge: { alignItems: 'center', justifyContent: 'center' },
   overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10 },
   atCenter: { alignItems: 'center', justifyContent: 'center', padding: 24 },
   atBottom: { alignItems: 'center', justifyContent: 'flex-end' },

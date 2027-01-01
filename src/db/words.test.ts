@@ -63,8 +63,12 @@ describe('the built database', () => {
 
   it('fails the launch check when words are missing', async () => {
     const { db, adapter } = open(':memory:');
-    lib.writeDatabase(db, { en: [word('PEAR', 1)], tr: [word('ÇAY', 1)] }, build.contentVersion);
+    lib.writeDatabase(db, { en: [word('PEAR', 1)], tr: [word('ÇAY', 1)] }, build.contentVersion, { en: ['CAT'], tr: ['ÇAY'] });
     await verifyWordDatabase(adapter);
+    // The accept list ends the file, so a copy cut short loses its last word first.
+    db.exec("DELETE FROM accept_word WHERE language = 'tr'");
+    await expect(verifyWordDatabase(adapter)).rejects.toThrow('accept');
+    db.exec("INSERT INTO accept_word VALUES ('tr', 'ÇAY')");
     db.exec("DELETE FROM word WHERE language = 'tr'");
     await expect(verifyWordDatabase(adapter)).rejects.toThrow('tr');
   });

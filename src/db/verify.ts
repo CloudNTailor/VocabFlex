@@ -14,4 +14,8 @@ export async function verifyWordDatabase(db: SQLiteDatabase): Promise<void> {
     const row = await db.getFirstAsync<{ c: number }>('SELECT COUNT(*) AS c FROM word WHERE language = ?', [code]);
     if (!row || !row.c || row.c !== Number(meta.get(`count.${code}`))) throw new Error(`Incomplete word list: ${code}`);
   }
+  // The accept list ends the file; reading its last word is far cheaper than counting it.
+  const [language, word] = (meta.get('accept_last') ?? ':').split(':');
+  const last = await db.getFirstAsync('SELECT 1 FROM accept_word WHERE language = ? AND word = ?', [language, word]);
+  if (!last) throw new Error('Incomplete accept list');
 }

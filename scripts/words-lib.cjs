@@ -1,6 +1,9 @@
 // The rules a word list must meet, shared by the build, the fetch script and the tests.
 const fs = require('fs');
 
+/** Bump when the database's tables or their meaning change, so it gets a new file name. */
+const FORMAT_VERSION = 2;
+
 const TIERS = { common: 1, uncommon: 2, rare: 3 };
 const STATUSES = ['draft', 'approved', 'blocked'];
 const PARTS_OF_SPEECH = ['', 'noun', 'verb', 'adjective', 'adverb', 'other'];
@@ -45,6 +48,15 @@ function parseBlocklist(text) {
   );
 }
 
+/** data/blocklist/<code>-stems.txt: one regular expression per line, `#` comments. */
+function parseStems(text) {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'))
+    .map((line) => new RegExp(line.normalize('NFC'), 'u'));
+}
+
 const readText = (path) => fs.readFileSync(path, 'utf8');
 
 /** NFC, then the language's letter folding (tr: â -> a). */
@@ -69,7 +81,7 @@ function wordProblem(word, rules) {
  * Checks one language's CSV rows. Only approved rows ship; every problem is
  * returned rather than fixed or skipped.
  */
-function checkWords({ rows, rules, themes, blocklist }) {
+function checkWords({ rows, rules, themes, blocklist, stems = [] }) {
   const words = [];
   const errors = [];
   const seen = new Set();
@@ -85,6 +97,7 @@ function checkWords({ rows, rules, themes, blocklist }) {
     const problem = wordProblem(row.word, rules);
     if (problem) return fail(problem);
     if (blocklist.has(row.word)) return fail('is on the blocklist');
+    if (stems.some((stem) => stem.test(row.word))) return fail('matches the offensive stem list');
     const keys = (row.themes ?? '').split(';').filter(Boolean);
     const unknown = keys.filter((key) => !themes.has(key));
     if (unknown.length) return fail(`has unknown theme ${unknown.join(', ')}`);
@@ -105,20 +118,50 @@ function checkCoverage(words) {
   });
 }
 
-/** Writes the app's tables. `languages` maps a code to the words from `checkWords`. */
-function writeDatabase(db, languages, contentVersion) {
+/**
+ * One language's accept list, one lower-case word per line, as upper-case words.
+ * The same letter, length and blocklist rules as the puzzle words apply.
+ */
+function checkAccept({ text, rules, blocklist, stems }) {
+  const words = new Set();
+  const errors = [];
+  for (const line of text.split('\n')) {
+    const word = line.trim();
+    if (!word) continue;
+    const problem = wordProblem(word, rules);
+    if (problem) errors.push(`accept list: "${word}" ${problem}`);
+    else if (!blocklist.has(word) && !stems.some((stem) => stem.test(word))) words.add(word.toLocaleUpperCase(rules.locale));
+  }
+  return { words: [...words].sort(), errors };
+}
+
+/** Puzzle words (all but the blocked ones) that the accept list lacks. */
+function checkInAccept(rows, accepted, rules) {
+  const words = new Set(accepted);
+  return rows
+    .filter((r) => r.status !== 'blocked' && !words.has(r.word.toLocaleUpperCase(rules.locale)))
+    .map((r) => `"${r.word}" is a puzzle word but not on the accept list; run \`npm run words:accept\``);
+}
+
+/**
+ * Writes the app's tables. `languages` maps a code to the words from `checkWords`,
+ * `accept` a code to the words from `checkAccept`.
+ */
+function writeDatabase(db, languages, contentVersion, accept = {}) {
   db.exec(`
     CREATE TABLE word (language TEXT NOT NULL, length INTEGER NOT NULL, word TEXT NOT NULL, tier INTEGER NOT NULL,
       PRIMARY KEY (language, length, word)) WITHOUT ROWID;
     CREATE TABLE word_theme (language TEXT NOT NULL, theme TEXT NOT NULL, length INTEGER NOT NULL, word TEXT NOT NULL,
       PRIMARY KEY (language, theme, length, word)) WITHOUT ROWID;
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+    -- Bonus words. Created last, so it ends the file and shows a copy cut short.
+    CREATE TABLE accept_word (language TEXT NOT NULL, word TEXT NOT NULL, PRIMARY KEY (language, word)) WITHOUT ROWID;
   `);
   const word = db.prepare('INSERT INTO word VALUES (?, ?, ?, ?)');
   const theme = db.prepare('INSERT INTO word_theme VALUES (?, ?, ?, ?)');
   const meta = db.prepare('INSERT INTO meta VALUES (?, ?)');
   db.exec('BEGIN');
-  meta.run('format_version', '1');
+  meta.run('format_version', String(FORMAT_VERSION));
   meta.run('content_version', String(contentVersion));
   for (const [code, words] of Object.entries(languages)) {
     for (const w of words) {
@@ -127,6 +170,13 @@ function writeDatabase(db, languages, contentVersion) {
     }
     meta.run(`count.${code}`, String(words.length));
   }
+  const bonus = db.prepare('INSERT INTO accept_word VALUES (?, ?)');
+  for (const [code, words] of Object.entries(accept)) {
+    for (const w of words) bonus.run(code, w);
+  }
+  // The very last row of the file, read back by the launch check.
+  const last = db.prepare('SELECT language, word FROM accept_word ORDER BY language DESC, word DESC LIMIT 1').get();
+  if (last) meta.run('accept_last', `${last.language}:${last.word}`);
   db.exec('COMMIT');
 }
 
@@ -141,6 +191,6 @@ function toWordList(words) {
 }
 
 module.exports = {
-  COLUMNS, COVERAGE, MIN_LENGTH, MAX_LENGTH, TIERS,
-  parseCsv, parseBlocklist, readText, foldWord, wordProblem, checkWords, checkCoverage, writeDatabase, toWordList,
+  COLUMNS, COVERAGE, FORMAT_VERSION, MIN_LENGTH, MAX_LENGTH, TIERS,
+  parseCsv, parseBlocklist, parseStems, readText, foldWord, wordProblem, checkWords, checkAccept, checkInAccept, checkCoverage, writeDatabase, toWordList,
 };

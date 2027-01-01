@@ -1,9 +1,9 @@
 {
-  "databaseName": "words-v1.db",
-  "contentVersion": 1,
-  "hash": "89ef6bc415dbf8b0",
+  "databaseName": "words-v3.db",
+  "contentVersion": 3,
+  "hash": "be253c6457954630",
   "counts": {
-    "en": 10000,
-    "tr": 10000
+    "en": 9997,
+    "tr": 9995
   }
 }

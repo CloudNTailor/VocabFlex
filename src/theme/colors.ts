@@ -69,6 +69,19 @@ export const CIRCLE_BUTTON = {
   disabledBadgeInk: '#0E2A30',
 };
 
+/** The gem, its meter on the hint button and the bonus-word reactions. */
+export const GEM = {
+  fill: '#7B5FC0',
+  facet: '#C3AEF0',
+  outline: '#4E3590',
+  meter: '#D9CBF7',
+  paidBubble: '#F1EBFD',
+  addedRim: '#8C9AA0',
+  knownBubble: '#E1E7E9',
+  emptyTrack: '#D9E1E3',
+  spentFill: '#C5CFD2',
+};
+
 /** Boss node colour. Still undecided, so it is kept in this one place. */
 export const BOSS_NODE = { light: '#C3AEF0', mid: '#9B7FDB', dark: '#6B4BB0' };
 

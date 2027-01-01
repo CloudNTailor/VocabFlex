@@ -42,7 +42,10 @@
     "map-art": "node scripts/make-map-art.cjs",
     "icons": "node scripts/make-icons.cjs",
     "words": "node scripts/build-words.cjs",
-    "words:fetch": "node scripts/fetch-words.cjs"
+    "sounds": "node scripts/make-sounds.cjs",
+    "words:boards": "node scripts/count-bonus.cjs",
+    "words:fetch": "node scripts/fetch-words.cjs",
+    "words:accept": "node --max-old-space-size=8192 scripts/fetch-accept.cjs"
   },
   "private": true
 }
