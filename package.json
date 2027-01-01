@@ -25,6 +25,7 @@
     "react-native-web": "^0.21.2"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^24.19.5",
     "@types/react": "~19.2.2",
     "pngjs": "^3.4.0",
@@ -40,6 +41,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "map-art": "node scripts/make-map-art.cjs",
+    "loading-art": "node scripts/make-loading-art.cjs",
     "icons": "node scripts/make-icons.cjs",
     "words": "node scripts/build-words.cjs",
     "sounds": "node scripts/make-sounds.cjs",

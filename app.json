@@ -29,7 +29,7 @@
           "image": "./assets/images/logo.png",
           "imageWidth": 210,
           "resizeMode": "contain",
-          "backgroundColor": "#EFF2F1",
+          "backgroundColor": "#F3EFE2",
           "android": {
             "imageWidth": 152
           }

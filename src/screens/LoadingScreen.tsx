@@ -1,11 +1,13 @@
 import * as SplashScreen from 'expo-splash-screen';
 import { isLoaded } from 'expo-font';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Button } from '../components/ui';
+import { useReduceMotion } from '../components/useReduceMotion';
+import { LoadingArt } from '../loading/LoadingArt';
 import { barStages, LoadState } from '../loading/loadSteps';
-import { colors, LOGO_CORAL, LOGO_TURQUOISE } from '../theme/colors';
+import { colors, LOGO_CORAL, LOGO_TURQUOISE, PAPER } from '../theme/colors';
 import { fonts } from '../theme/fonts';
 
 /**
@@ -19,6 +21,11 @@ const MIN_VISIBLE_MS = 1000;
 const FADE_MS = 350;
 /** The shortest time the bar takes to reach 100% before the fade. */
 const FILL_MS = 300;
+const ART_FADE_MS = 400;
+/** The colour takes at least this long to rise, so a quick launch doesn't flash. */
+const RISE_MS = 800;
+const WAKE_MS = 300;
+const TITLE_SLOT = 52;
 
 interface Props {
   state: LoadState;
@@ -29,8 +36,9 @@ interface Props {
 }
 
 /**
- * Continues the native splash (same logo, size, position and background), then
- * fades away. The progress bar and errors sit below the logo without moving it.
+ * Continues the native splash (same logo, size, position and paper colour) while
+ * the faded map appears around it and takes colour with progress, then fades
+ * away. The progress bar and errors sit below the logo without moving it.
  */
 export function LoadingScreen({ state, appDrawn, onRetry, onDone }: Props) {
   const { width, height } = useWindowDimensions();
@@ -42,6 +50,13 @@ export function LoadingScreen({ state, appDrawn, onRetry, onDone }: Props) {
   const grown = useRef(new Animated.Value(0)).current;
   const bar = useRef(new Animated.Value(0)).current;
   const opacity = useRef(new Animated.Value(1)).current;
+  const art = useRef(new Animated.Value(0)).current;
+  const ramp = useRef(new Animated.Value(0)).current;
+  const wake = useRef(new Animated.Value(0)).current;
+  const reduceMotion = useReduceMotion();
+  // The colour follows the bar, held back while the ramp is still running.
+  const rise = useMemo(() => Animated.multiply(bar, ramp).interpolate({ inputRange: [0, 1], outputRange: [0, 1] }), [bar, ramp]);
+  const full = useRef(new Animated.Value(1)).current;
   const [shownAt, setShownAt] = useState<number | null>(null);
   const [slow, setSlow] = useState(false);
   const done = useRef(onDone);
@@ -58,6 +73,12 @@ export function LoadingScreen({ state, appDrawn, onRetry, onDone }: Props) {
     const id = setTimeout(reveal, 600);
     return () => clearTimeout(id);
   }, [reveal]);
+
+  useEffect(() => {
+    if (shownAt === null) return;
+    Animated.timing(art, { toValue: 1, duration: ART_FADE_MS, useNativeDriver: true }).start();
+    Animated.timing(ramp, { toValue: 1, duration: RISE_MS, useNativeDriver: true }).start();
+  }, [shownAt, art, ramp]);
 
   // From the native splash's logo size to this screen's, once the splash has faded.
   useEffect(() => {
@@ -95,18 +116,23 @@ export function LoadingScreen({ state, appDrawn, onRetry, onDone }: Props) {
     const wait = Math.max(0, shownAt + MIN_VISIBLE_MS - Date.now());
     const fade = Animated.sequence([
       Animated.timing(bar, { toValue: 1, duration: Math.max(FILL_MS, wait), useNativeDriver: true }),
+      Animated.timing(wake, { toValue: 1, duration: reduceMotion ? 0 : WAKE_MS, useNativeDriver: true }),
       Animated.timing(opacity, { toValue: 0, duration: FADE_MS, useNativeDriver: true }),
     ]);
     fade.start(({ finished }) => {
       if (finished) done.current();
     });
     return () => fade.stop();
-  }, [appDrawn, shownAt, opacity, bar]);
+  }, [appDrawn, shownAt, opacity, bar, wake, reduceMotion]);
 
   // Text waits for its fonts rather than switching typeface in front of the player.
   const fontsReady = isLoaded(fonts.display);
   const showText = fontsReady || state.progress > 0 || state.status !== 'loading';
   const family = (name: string) => (fontsReady ? { fontFamily: name } : { fontWeight: '700' as const });
+
+  // Top of the title slot, bar and status block; the status line follows the slot, bar and gaps.
+  const belowTop = height / 2 + logoSize / 2 + 14;
+  const statusTop = belowTop + TITLE_SLOT + 12 + barHeight + 12;
 
   const logo = (
     <Animated.Image
@@ -125,6 +151,16 @@ export function LoadingScreen({ state, appDrawn, onRetry, onDone }: Props) {
 
   return (
     <Animated.View style={[styles.screen, { opacity }]} pointerEvents={appDrawn ? 'none' : 'auto'}>
+      <LoadingArt
+        key={reduceMotion ? 'still' : 'rising'}
+        width={width}
+        height={height}
+        logoTop={height / 2 - logoSize / 2}
+        statusTop={statusTop}
+        opacity={art}
+        rise={reduceMotion ? full : rise}
+        wake={wake}
+      />
       {state.status === 'error' ? (
         // Logo and message centred together, so Retry is on screen even on small phones.
         <ScrollView contentContainerStyle={styles.errorLayout}>
@@ -139,7 +175,7 @@ export function LoadingScreen({ state, appDrawn, onRetry, onDone }: Props) {
       ) : (
         <>
           <View style={styles.center} pointerEvents="none">{logo}</View>
-          <View style={[styles.below, { top: height / 2 + logoSize / 2 + 14 }]}>
+          <View style={[styles.below, { top: belowTop }]}>
             {/* The slot keeps its height, so the bar doesn't move when the title appears. */}
             <View style={styles.titleSlot}>
               {showText && <Text style={[styles.title, family(fonts.display)]}>VocabFlex</Text>}
@@ -189,13 +225,13 @@ export function LoadingScreen({ state, appDrawn, onRetry, onDone }: Props) {
 }
 
 const styles = StyleSheet.create({
-  screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.background, zIndex: 100 },
+  screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: PAPER, zIndex: 100 },
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   below: { position: 'absolute', left: 0, right: 0, alignItems: 'center', gap: 12, paddingHorizontal: 24 },
   errorLayout: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 20, padding: 24 },
   title: { fontSize: 32, color: colors.navy },
-  titleSlot: { height: 52, justifyContent: 'center' },
-  track: { overflow: 'hidden', backgroundColor: colors.track },
+  titleSlot: { height: TITLE_SLOT, justifyContent: 'center' },
+  track: { overflow: 'hidden', backgroundColor: colors.track, boxShadow: '0px 1px 0px rgba(255,255,255,0.8)' },
   fill: { height: '100%', overflow: 'hidden' },
   card: {
     width: '100%', maxWidth: 340, alignItems: 'center', gap: 8, padding: 16,

@@ -35,6 +35,8 @@ export const colors = {
 /** The two highlight pills in assets/images/logo.png, sampled from their solid pixels. */
 export const LOGO_TURQUOISE = '#30AEC1';
 export const LOGO_CORAL = '#FC7B79';
+/** The loading screen's paper; keep in step with the splash backgroundColor in app.json. */
+export const PAPER = '#F3EFE2';
 
 /**
  * Button roles. `edge` is the raised lower edge; outlined roles also use it as
